@@ -12,18 +12,11 @@
         android:strokeLineJoin="round" />
     <path
         android:pathData="M60,60 L73,53 C78.4,49.9 80.2,42.9 77.1,37.5 C74,32.1 67,30.2 61.6,33.4 L51,39.5 C45.6,42.6 43.7,49.5 46.8,54.9"
-        android:strokeColor="#D7E8D3"
+        android:strokeColor="#C5D7BC"
         android:strokeWidth="5.2"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
 
-    <path
-        android:pathData="M58,24 L35,59 H53 L48,84 L73,45 H53 Z"
-        android:fillColor="#E9C394"
-        android:strokeColor="#344E40"
-        android:strokeWidth="2.6"
-        android:strokeLineJoin="round" />
-    <path
-        android:pathData="M55.1,31.4 L39.4,56 H44.1 L54.1,37.9 Z"
-        android:fillColor="#F9DBAB" />
+    <path android:fillColor="#E9C394"
+        android:pathData="M57.66,30.52 L39.52,57.66 H54 L50.34,77.34 L70.17,46.83 H54 Z" />
 </vector>
