@@ -1,8 +1,8 @@
-name: Android preview release
+name: TomLink Android release
 
 on:
   push:
-    tags: ['v*-alpha.*']
+    tags: ['v*.*.*.*']
 
 permissions:
   contents: write
@@ -25,7 +25,7 @@ jobs:
       - name: Verify signed release assets
         shell: bash
         run: |
-          set -x
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){3}$ ]]
           sdkmanager 'build-tools;36.0.0'
           tools="$ANDROID_HOME/build-tools/36.0.0"
           git fetch --depth=2 origin "refs/tags/apk-$TAG"
@@ -34,19 +34,23 @@ jobs:
           git show FETCH_HEAD:update.json > update.json
           certs="$("$tools/apksigner" verify --print-certs TomLink-Android-preview.apk)"
           test "$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<< "$certs")" = "$CERT_SHA256"
-          sha256sum TomLink-Android-preview.apk > SHA256SUMS.txt
-          test "$(jq -r .sha256 update.json)" = "$(cut -d ' ' -f 1 SHA256SUMS.txt)"
+          test "$(jq -r .sha256 update.json)" = "$(sha256sum TomLink-Android-preview.apk | cut -d ' ' -f 1)"
           version="$(jq -r .versionName update.json)"
           version_code="$(jq -r .versionCode update.json)"
           [[ "$version_code" =~ ^[1-9][0-9]*$ ]]
           test "v$version" = "$TAG"
           "$tools/aapt" dump badging TomLink-Android-preview.apk > apk-badging.txt
           grep -F "package: name='com.tomforge.tomlink' versionCode='$version_code' versionName='$version'" apk-badging.txt
-      - name: Publish prerelease
+          asset="TomLink-Android-$version.apk"
+          cp -- TomLink-Android-preview.apk "$asset"
+          sha256sum TomLink-Android-preview.apk "$asset" > SHA256SUMS.txt
+          printf 'VERSIONED_APK=%s\n' "$asset" >> "$GITHUB_ENV"
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then exit 0; fi
-          gh release create "$TAG" --verify-tag --prerelease --title "TomLink $TAG" \
-            --notes "手動同步時一律重新傳送今天的活動總計。TomPet 依照每日 UUID 更新或新增紀錄，也能補回從 TomPet 刪除的今日資料。" \
-            TomLink-Android-preview.apk update.json SHA256SUMS.txt
+          flags=()
+          if [[ "$TAG" == v0.* ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" --verify-tag "${flags[@]}" --title "TomLink $TAG" \
+            --generate-notes TomLink-Android-preview.apk "$VERSIONED_APK" update.json SHA256SUMS.txt

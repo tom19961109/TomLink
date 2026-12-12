@@ -53,16 +53,13 @@ internal class StepStore(context: Context) : SQLiteOpenHelper(context, "steps.db
     )
 
     fun append(record: JSONObject) {
-        val transport = record.optString("type") == "transport"
         val values = ContentValues().apply {
             put("payload", record.toString())
             put("start_ms", Instant.parse(record.getString("startTime")).toEpochMilli())
             put("end_ms", Instant.parse(record.getString("endTime")).toEpochMilli())
-            if (transport) put("transport_key", record.getString("recordId"))
-            else put("steps", record.getLong("value"))
+            put("steps", record.getLong("value"))
         }
-        if (transport) writableDatabase.insertWithOnConflict("step_records", null, values, SQLiteDatabase.CONFLICT_IGNORE)
-        else writableDatabase.insertOrThrow("step_records", null, values)
+        writableDatabase.insertOrThrow("step_records", null, values)
     }
 
     fun stepsByDay(from: LocalDate, until: LocalDate, zone: ZoneId, newest: Long = Long.MAX_VALUE): Map<LocalDate, Long> {
@@ -79,35 +76,6 @@ internal class StepStore(context: Context) : SQLiteOpenHelper(context, "steps.db
         }
     }
 
-    fun transportByDay(from: LocalDate, until: LocalDate, zone: ZoneId, newest: Long = Long.MAX_VALUE): Map<LocalDate, TravelDuration> {
-        val begin = from.atStartOfDay(zone).toInstant().toEpochMilli()
-        val end = until.atStartOfDay(zone).toInstant().toEpochMilli()
-        return readableDatabase.rawQuery(
-            "SELECT start_ms, end_ms, payload FROM step_records WHERE transport_key IS NOT NULL AND end_ms > ? AND start_ms < ? AND id <= ? ORDER BY start_ms, id",
-            arrayOf(begin.toString(), end.toString(), newest.toString()),
-        ).use { rows ->
-            val totals = mutableMapOf<LocalDate, TravelDuration>()
-            var creditedEnd = begin
-            while (rows.moveToNext()) {
-                var start = maxOf(creditedEnd, rows.getLong(0))
-                val stop = minOf(end, rows.getLong(1))
-                val bicycle = JSONObject(rows.getString(2)).optString("mode") == "bicycle"
-                while (start < stop) {
-                    val day = Instant.ofEpochMilli(start).atZone(zone).toLocalDate()
-                    val boundary = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                    val next = minOf(stop, boundary)
-                    val duration = next - start
-                    val total = totals[day] ?: TravelDuration()
-                    totals[day] = if (bicycle) total.copy(bicycleMs = total.bicycleMs + duration)
-                    else total.copy(vehicleMs = total.vehicleMs + duration)
-                    start = next
-                }
-                creditedEnd = maxOf(creditedEnd, stop)
-            }
-            totals
-        }
-    }
-
     fun lastId(): Long = readableDatabase.rawQuery("SELECT COALESCE(MAX(id), 0) FROM step_records", null).use {
         it.moveToFirst()
         it.getLong(0)
@@ -115,7 +83,7 @@ internal class StepStore(context: Context) : SQLiteOpenHelper(context, "steps.db
 
     fun changedDays(after: Long, newest: Long): Set<LocalDate> =
         readableDatabase.rawQuery(
-            "SELECT DISTINCT date(start_ms/1000, 'unixepoch', '+8 hours'), date((end_ms-1)/1000, 'unixepoch', '+8 hours') FROM step_records WHERE id > ? AND id <= ? AND end_ms > start_ms",
+            "SELECT DISTINCT date(start_ms/1000, 'unixepoch', '+8 hours'), date((end_ms-1)/1000, 'unixepoch', '+8 hours') FROM step_records WHERE id > ? AND id <= ? AND steps IS NOT NULL AND end_ms > start_ms",
             arrayOf(after.toString(), newest.toString()),
         ).use { rows ->
             sortedSetOf<LocalDate>().apply {
@@ -132,7 +100,7 @@ internal class StepStore(context: Context) : SQLiteOpenHelper(context, "steps.db
 
     fun export(): JSONArray {
         val result = JSONArray()
-        readableDatabase.rawQuery("SELECT payload FROM step_records ORDER BY id", null).use { rows ->
+        readableDatabase.rawQuery("SELECT payload FROM step_records WHERE steps IS NOT NULL ORDER BY id", null).use { rows ->
             while (rows.moveToNext()) result.put(JSONObject(rows.getString(0)))
         }
         return result

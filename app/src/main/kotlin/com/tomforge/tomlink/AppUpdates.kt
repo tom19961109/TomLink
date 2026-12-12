@@ -5,7 +5,6 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.FileProvider
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
@@ -25,28 +24,16 @@ internal class AppUpdates(private val context: Context) {
     val apk = File(directory, APK_NAME)
 
     fun check(): Release? {
-        val releases = JSONArray(readText("$API/releases?per_page=20", 2 * 1024 * 1024))
-        return (0 until releases.length()).mapNotNull { index ->
-            val release = releases.getJSONObject(index)
-            val tag = release.getString("tag_name")
-            if (release.optBoolean("draft") || !TAG.matches(tag)) return@mapNotNull null
-            val assets = release.getJSONArray("assets")
-            val base = "$DOWNLOAD/$tag"
-            val urls = (0 until assets.length()).map {
-                assets.getJSONObject(it).optString("browser_download_url")
-            }.toSet()
-            val manifestUrl = "$base/update.json"
-            val apkUrl = "$base/$APK_NAME"
-            if (manifestUrl !in urls || apkUrl !in urls) return@mapNotNull null
-            val manifest = JSONObject(readText(manifestUrl, 4096))
-            val code = manifest.getLong("versionCode")
-            val name = manifest.getString("versionName")
-            val hash = manifest.getString("sha256")
-            check(code > 0 && tag == "v$name" && HASH.matches(hash)) { "更新資訊有誤" }
-            Release(code, name, hash, apkUrl)
-        }.maxByOrNull { it.code }?.takeIf { it.code > installed.code() }
+        val manifest = JSONObject(readText(MANIFEST, 4096))
+        val code = manifest.getLong("versionCode")
+        val name = manifest.getString("versionName")
+        val hash = manifest.getString("sha256")
+        check(manifest.getString("packageId") == installed.packageName &&
+            code > 0 && VERSION.matches(name) && HASH.matches(hash))
+        val apkUrl = "$DOWNLOAD/tomlink-android-v$name/$APK_NAME"
+        check(manifest.getString("url") == apkUrl)
+        return Release(code, name, hash, apkUrl).takeIf { it.code > installed.code() }
     }
-
     fun download(release: Release) {
         directory.mkdirs()
         val partial = File(directory, "download.tmp")
@@ -70,7 +57,7 @@ internal class AppUpdates(private val context: Context) {
             check(hash.equals(release.hash, ignoreCase = true)) { "更新檔案驗證失敗，請重新下載" }
             check(partial.renameTo(apk)) { "無法儲存更新檔案" }
             try {
-                validateApk(release.code)
+                validateApk(release.code, release.name)
             } catch (error: Exception) {
                 apk.delete()
                 throw error
@@ -80,10 +67,11 @@ internal class AppUpdates(private val context: Context) {
         }
     }
 
-    fun validateApk(expectedCode: Long? = null) {
+    fun validateApk(expectedCode: Long? = null, expectedVersion: String? = null) {
         val archive = packages.getPackageArchiveInfo(apk.path, SIGNING_FLAGS)
         check(archive != null && archive.packageName == installed.packageName &&
-            archive.code() > installed.code() && (expectedCode == null || archive.code() == expectedCode)
+            archive.code() > installed.code() && (expectedCode == null || archive.code() == expectedCode) &&
+            (expectedVersion == null || archive.versionName == expectedVersion)
         ) { "更新檔案的版本不符" }
         val signers = installed.signers()
         check(signers.isNotEmpty() && archive.signers() == signers) { "更新檔案的簽章與目前版本不同" }
@@ -123,10 +111,10 @@ internal class AppUpdates(private val context: Context) {
         (if (Build.VERSION.SDK_INT >= 28) signingInfo?.apkContentsSigners else signatures).orEmpty().toSet()
 
     companion object {
-        private const val API = "https://api.github.com/repos/tom19961109/TomLink"
-        private const val DOWNLOAD = "https://github.com/tom19961109/TomLink/releases/download"
+        private const val MANIFEST = "https://raw.githubusercontent.com/tom19961109/TomStore/main/updates/tomlink/update.json"
+        private const val DOWNLOAD = "https://github.com/tom19961109/TomStore/releases/download"
         private const val APK_NAME = "TomLink-Android-preview.apk"
-        private val TAG = Regex("""v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?""")
+        private val VERSION = Regex("[0-9]+(?:[.][0-9]+){3}")
         private val HASH = Regex("[a-fA-F0-9]{64}")
         @Suppress("DEPRECATION")
         private val SIGNING_FLAGS = if (Build.VERSION.SDK_INT >= 28) {

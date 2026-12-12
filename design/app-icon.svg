@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="TomLink">
+  <defs>
+    <path id="tile" d="M26 0H74C91 0 100 9 100 26V74C100 91 91 100 74 100H26C9 100 0 91 0 74V26C0 9 9 0 26 0Z"/>
+    <path id="inset" d="M26 3.5H74C89 3.5 96.5 11 96.5 26V74C96.5 89 89 96.5 74 96.5H26C11 96.5 3.5 89 3.5 74V26C3.5 11 11 3.5 26 3.5Z"/>
+    <clipPath id="tile-clip"><use href="#tile"/></clipPath>
+    <clipPath id="face-clip"><use href="#inset"/></clipPath>
+    <linearGradient id="base" x2="0.78" y2="1">
+      <stop stop-color="#50E1B3"/>
+      <stop offset=".48" stop-color="#12AA9A"/>
+      <stop offset="1" stop-color="#006C83"/>
+    </linearGradient>
+    <linearGradient id="face" x1=".08" y1=".05" x2=".93" y2=".94">
+      <stop stop-color="#3FD4A6"/>
+      <stop offset=".45" stop-color="#179D93"/>
+      <stop offset="1" stop-color="#087886"/>
+    </linearGradient>
+    <radialGradient id="glow" cx=".22" cy=".04" r=".74">
+      <stop stop-color="#8BF7C8" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#8BF7C8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1=".15" y1="0" x2=".76" y2="1">
+      <stop stop-color="#FFFFFF" stop-opacity=".55"/>
+      <stop offset=".5" stop-color="#FFFFFF" stop-opacity=".15"/>
+      <stop offset="1" stop-color="#B3EFE6" stop-opacity=".22"/>
+    </linearGradient>
+    <linearGradient id="gold" x1=".14" y1="0" x2=".82" y2="1">
+      <stop stop-color="#FFD54F"/>
+      <stop offset=".5" stop-color="#FFD54F"/>
+      <stop offset="1" stop-color="#FFB300"/>
+    </linearGradient>
+    <linearGradient id="gold-edge" x1=".13" y1="0" x2=".7" y2="1">
+      <stop stop-color="#FFF4BB"/>
+      <stop offset="1" stop-color="#FFD54F" stop-opacity=".3"/>
+    </linearGradient>
+    <linearGradient id="gold-light" x1="0" y1="0" x2="1" y2=".9">
+      <stop stop-color="#FFF4BE" stop-opacity=".9"/>
+      <stop offset="1" stop-color="#FFF4BE" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="symbol-depth" x="-25%" y="-25%" width="150%" height="165%">
+      <feDropShadow dx="0" dy="1.65" stdDeviation="1.2" flood-color="#075B59" flood-opacity=".42"/>
+    </filter>
+    <filter id="spark-depth" x="-35%" y="-30%" width="170%" height="180%">
+      <feDropShadow dx=".35" dy=".9" stdDeviation=".7" flood-color="#075B59" flood-opacity=".48"/>
+    </filter>
+    <filter id="face-depth" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="1.6" stdDeviation="1.5" flood-color="#075B59" flood-opacity=".4"/>
+    </filter>
+    <filter id="edge-softness"><feGaussianBlur stdDeviation=".85"/></filter>
+
+    <linearGradient id="white" x2=".28" y2="1">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset=".6" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E8F3FF"/>
+    </linearGradient>
+    <linearGradient id="page-edge" x2="0" y2="1">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#D7EAFD"/>
+    </linearGradient>
+    <mask id="spark-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">
+      <rect width="100" height="100" fill="#fff"/>
+      <path transform="translate(58.75 9.75) scale(.233)" fill="#000" stroke="#000" stroke-width="13" stroke-linejoin="round" d="M59.48 18.77L32.27 59.48H54L48.52 89.02L78.26 43.24H54Z"/>
+    </mask>
+  </defs>
+  <use href="#tile" fill="url(#base)"/>
+  <g clip-path="url(#tile-clip)">
+    <use href="#inset" fill="url(#face)" filter="url(#face-depth)"/>
+    <use href="#inset" fill="url(#glow)"/>
+    <g clip-path="url(#face-clip)" fill="none" stroke="url(#rim)">
+      <use href="#inset" stroke-width="2.5" opacity=".67" filter="url(#edge-softness)"/>
+      <use href="#inset" stroke-width=".85"/>
+    </g>
+  </g>
+  <g filter="url(#symbol-depth)" mask="url(#spark-gap)">
+    <g transform="rotate(-40 50 53)" fill="none" stroke="#FFFFFF" stroke-width="5.9" stroke-linecap="round">
+          <path d="M42 43H37A10 10 0 0 0 37 63H48A10 10 0 0 0 56.8 48.3M58 63H63A10 10 0 0 0 63 43H52A10 10 0 0 0 43.2 57.7"/>
+        </g>
+  </g>
+  <g filter="url(#spark-depth)">
+    <g transform="translate(58.75 9.75) scale(.233)">
+      <path fill="url(#gold)" stroke="url(#gold-edge)" stroke-width="2.2" stroke-linejoin="round" d="M59.48 18.77L32.27 59.48H54L48.52 89.02L78.26 43.24H54Z"/>
+      <path fill="url(#gold-light)" d="M59.48 18.77L32.27 59.48H54L57.5 54.8H43.5Z"/>
+      <path fill="#C66B15" fill-opacity=".19" d="M48.52 89.02L78.26 43.24L69.4 47.5Z"/>
+    </g>
+  </g>
+</svg>

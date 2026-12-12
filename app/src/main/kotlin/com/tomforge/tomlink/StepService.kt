@@ -58,6 +58,7 @@ class StepService : Service(), SensorEventListener {
     private var activeSensor: Sensor? = null
     private var startNanos = 0L
     private var startMillis = 0L
+    private var cadence = StepCadence()
     private var previousCount: Long? = null
     private var previousTime = 0L
     private var batchStart = 0L
@@ -106,6 +107,7 @@ class StepService : Service(), SensorEventListener {
         activeSensor = preferred
         startMillis = System.currentTimeMillis()
         startNanos = SystemClock.elapsedRealtimeNanos()
+        cadence = StepCadence()
         previousCount = null
         previousTime = startMillis
         if (preferred == null || !sensors.registerListener(this, preferred, SensorManager.SENSOR_DELAY_NORMAL)) {
@@ -121,20 +123,33 @@ class StepService : Service(), SensorEventListener {
 
     override fun onSensorChanged(event: SensorEvent) {
         if (event.sensor != activeSensor || failed) return
-        val time = startMillis + (event.timestamp - startNanos).coerceAtLeast(0L) / 1_000_000
+        if (event.timestamp < startNanos) return
+        val time = startMillis + (event.timestamp - startNanos) / 1_000_000
         if (event.sensor.type == Sensor.TYPE_STEP_COUNTER) {
             val count = event.values[0].toLong()
             val baseline = previousCount
+            if (time < previousTime || (time == previousTime && baseline != null)) return
             previousCount = count
             if (baseline == null || count <= baseline) {
-                previousTime = maxOf(previousTime, time)
+                if (baseline != null && count < baseline) cadence = StepCadence()
+                previousTime = time
                 return
             }
-            if (time <= previousTime) return
-            addSteps(previousTime, time, count - baseline)
+            val steps = count - baseline
+            val elapsed = time - previousTime
+            if (steps > elapsed / 250 + 1) {
+                cadence = StepCadence()
+                previousTime = time
+                return
+            }
+            cadence.record(maxOf(previousTime, time - steps * 1_800L), time, steps)?.let {
+                addSteps(it.start, it.end, it.count)
+            }
         } else {
-            if (event.timestamp < startNanos || time <= previousTime) return
-            addSteps(maxOf(previousTime, time - 1_000), time, 1)
+            if (time <= previousTime) return
+            cadence.record(maxOf(previousTime, time - 1_000), time, 1)?.let {
+                addSteps(it.start, it.end, it.count)
+            }
         }
         previousTime = time
     }
@@ -186,7 +201,7 @@ class StepService : Service(), SensorEventListener {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, StepService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setSmallIcon(android.R.drawable.ic_menu_directions)
             .setContentTitle("TomLink 正在計步")
             .setContentText("步數儲存在這部手機")
             .setContentIntent(open)

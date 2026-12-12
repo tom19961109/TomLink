@@ -2,6 +2,7 @@ package com.tomforge.tomlink
 
 import android.Manifest
 import android.app.Activity
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -16,6 +17,8 @@ import android.provider.Settings
 import android.view.View
 import androidx.core.content.FileProvider
 import android.view.WindowInsets
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -38,16 +41,16 @@ class MainActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var status: TextView
     private lateinit var todaySteps: TextView
-    private lateinit var sessionSteps: TextView
-    private lateinit var todayTravel: TextView
-    private lateinit var averageSpeed: TextView
-    private lateinit var todayDistance: TextView
+    private lateinit var home: LinearLayout
+    private lateinit var controls: LinearLayout
+    private lateinit var scroll: ScrollView
+    private var showingControls = false
+    private var settingsBack: OnBackInvokedCallback? = null
     private val summaryWorker = Executors.newSingleThreadExecutor()
     private val summaryHandler = Handler(Looper.getMainLooper())
     private var summaryActive = false
     private var summaryGeneration = 0
     private val wholeNumber = NumberFormat.getIntegerInstance()
-    private val decimalNumber = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }
     private val summaryRefresh = object : Runnable {
         override fun run() {
             loadToday()
@@ -70,7 +73,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val scroll = ScrollView(this)
+        cancelLegacyTransportCallback()
+        scroll = ScrollView(this)
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val pad = (24 * resources.displayMetrics.density).toInt()
         layout.setPadding(pad, pad, pad, pad)
@@ -82,20 +86,29 @@ class MainActivity : Activity() {
             insets
         }
         layout.addView(TextView(this).apply { text = "TomLink"; textSize = 32f })
+        home = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        layout.addView(home)
         fun metric(title: String): TextView {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             row.addView(TextView(this).apply { text = title; textSize = 16f }, LinearLayout.LayoutParams(0, -2, 1f))
             val value = TextView(this).apply { text = "—"; textSize = 16f }
             row.addView(value)
-            layout.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = pad / 4 })
+            home.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = pad / 4 })
             return value
         }
         todaySteps = metric("當天總步數")
-        sessionSteps = metric("本次步數")
-        todayTravel = metric("當天行駛總時間")
-        averageSpeed = metric("估算平均時速")
-        todayDistance = metric("估算行駛距離")
-        layout.addView(LinearLayout(this).apply {
+        send = Button(this).apply {
+            text = "同步至 TomForge（TomPet）"
+            minHeight = 2 * pad
+            setOnClickListener { sendSteps() }
+        }
+        home.addView(send)
+        home.addView(Button(this).apply {
+            text = "同步今日步數到 TomLife"
+            minHeight = 2 * pad
+            setOnClickListener { TomLifeSync.send(this@MainActivity, summaryWorker, this, LocalDate.now()) }
+        })
+        home.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             listOf("活動月曆" to false, "活動週曆" to true).forEach { (label, weekly) ->
                 val button = Button(this@MainActivity).apply {
@@ -108,8 +121,21 @@ class MainActivity : Activity() {
                 addView(button, LinearLayout.LayoutParams(0, -2, 1f))
             }
         })
+        home.addView(Button(this).apply {
+            text = "設定"
+            setOnClickListener { showControls(true) }
+        })
+        controls = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        layout.addView(controls)
+        controls.addView(Button(this).apply {
+            text = "返回首頁"
+            setOnClickListener { showControls(false) }
+        })
         updateStatus = TextView(this).apply { text = "目前版本 ${updates.versionName}" }
-        layout.addView(updateStatus)
+        controls.addView(updateStatus)
         checkUpdate = Button(this).apply {
             text = "檢查更新"
             setOnClickListener {
@@ -121,13 +147,13 @@ class MainActivity : Activity() {
             text = "更新"
             setOnClickListener { latest?.let { downloadUpdate(it) } }
         }
-        layout.addView(LinearLayout(this).apply {
+        controls.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(checkUpdate)
             addView(installUpdate)
         })
         status = TextView(this)
-        layout.addView(status)
+        controls.addView(status)
         toggle = Button(this).apply {
             setOnClickListener {
                 if (StepService.status.running) {
@@ -139,14 +165,8 @@ class MainActivity : Activity() {
                 }
             }
         }
-        layout.addView(toggle)
-        layout.addView(Switch(this).apply {
-            text = "自動記錄交通移動"
-            isChecked = getSharedPreferences("transport", MODE_PRIVATE).getBoolean("enabled", true)
-            setOnCheckedChangeListener { _, checked -> configureTransport(checked) }
-        })
-        layout.addView(TextView(this).apply { text = "背景偵測搭車或騎單車，只記錄時間與類別。" })
-        layout.addView(Switch(this).apply {
+        controls.addView(toggle)
+        controls.addView(Switch(this).apply {
             text = "即時步數偵測"
             isEnabled = hasCounter && hasDetector
             isChecked = hasDetector && (!hasCounter || settings.getBoolean(FAST, false))
@@ -155,9 +175,9 @@ class MainActivity : Activity() {
                 if (StepService.status.running) startCounting(false)
             }
         })
-        layout.addView(TextView(this).apply { text = "平常使用系統計步；想即時看步數時可開啟逐步偵測。" })
+        controls.addView(TextView(this).apply { text = "平常使用系統計步；想即時看步數時可開啟逐步偵測。" })
         export = Button(this).apply {
-            text = "匯出活動 JSON"
+            text = "匯出步數 JSON"
             setOnClickListener {
                 startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -166,14 +186,9 @@ class MainActivity : Activity() {
                 }, 2)
             }
         }
-        layout.addView(export)
+        controls.addView(export)
         account = TextView(this)
-        layout.addView(account)
-        send = Button(this).apply {
-            text = "同步至 TomPet"
-            setOnClickListener { sendSteps() }
-        }
-        layout.addView(send)
+        controls.addView(account)
         disconnect = Button(this).apply {
             text = "解除 Gmail 連結"
             setOnClickListener {
@@ -183,11 +198,49 @@ class MainActivity : Activity() {
                 }
             }
         }
-        layout.addView(disconnect)
+        controls.addView(disconnect)
         scroll.addView(layout)
         setContentView(scroll)
         renderSteps(StepService.status)
         renderSync()
+        if (savedInstanceState?.getBoolean("showingControls") == true) showControls(true)
+    }
+
+    private fun cancelLegacyTransportCallback() {
+        val callback = Intent().setClassName(packageName, "$packageName.TransportReceiver")
+        val flags = PendingIntent.FLAG_NO_CREATE or
+            (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+        PendingIntent.getBroadcast(this, 41, callback, flags)?.cancel()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("showingControls", showingControls)
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun showControls(show: Boolean) {
+        showingControls = show
+        home.visibility = if (show) View.GONE else View.VISIBLE
+        controls.visibility = if (show) View.VISIBLE else View.GONE
+        scroll.scrollTo(0, 0)
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (show && settingsBack == null) {
+                settingsBack = OnBackInvokedCallback { showControls(false) }.also {
+                    onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, it)
+                }
+            } else if (!show) {
+                settingsBack?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+                settingsBack = null
+            }
+        }
+        if (!show && summaryActive) loadToday()
+    }
+
+    // API 33 and newer use the callback registered in showControls.
+    @android.annotation.SuppressLint("GestureBackNavigation")
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onBackPressed() {
+        if (showingControls) showControls(false) else super.onBackPressed()
     }
 
     override fun onResume() {
@@ -199,7 +252,6 @@ class MainActivity : Activity() {
         if (settings.getBoolean(ENABLED, true) && !StepService.status.running && StepService.status.error == null) {
             startCounting(!settings.getBoolean("askedMotion", false))
         }
-        if (hasMotionPermission(this) && getSharedPreferences("transport", MODE_PRIVATE).getBoolean("enabled", true)) configureTransport(true)
         if (sync.hasDevice && !busy) runWork({ sync.email() }) { email = it }
     }
 
@@ -209,17 +261,6 @@ class MainActivity : Activity() {
         summaryHandler.removeCallbacks(summaryRefresh)
         StepService.listener = null
         super.onPause()
-    }
-
-    private fun configureTransport(enabled: Boolean) {
-        if (enabled && !hasMotionPermission(this) && Build.VERSION.SDK_INT >= 29) {
-            getSharedPreferences("transport", MODE_PRIVATE).edit().putBoolean("enabled", true).apply()
-            requestPermissions(arrayOf(Manifest.permission.ACTIVITY_RECOGNITION), 1)
-            return
-        }
-        TransportReceiver.configure(applicationContext, enabled) { success ->
-            if (enabled && !success && !isDestroyed) notifyUser("無法啟用交通偵測，請確認身體活動權限與 Google Play 服務。")
-        }
     }
 
     private fun startCounting(askPermission: Boolean) {
@@ -251,7 +292,6 @@ class MainActivity : Activity() {
         if (requestCode != 1) return
         if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             if (settings.getBoolean(ENABLED, true)) startCounting(false)
-            if (getSharedPreferences("transport", MODE_PRIVATE).getBoolean("enabled", true)) configureTransport(true)
         }
         else renderSteps(StepService.status)
     }
@@ -326,40 +366,31 @@ class MainActivity : Activity() {
                     notifyUser("請安裝瀏覽器後再連結 Gmail")
                 }
             }
-            else notifyUser(if (result == "0") "目前沒有新的活動紀錄" else "已同步 $result 天的活動至 TomPet")
+            else notifyUser(if (result == "0") "目前沒有新的活動紀錄" else "已同步 $result 天的步數至 TomPet")
         }
     }
 
     private fun loadToday() {
-        if (!summaryActive) return
+        if (!summaryActive || showingControls) return
         val generation = ++summaryGeneration
         StepService.flushPending?.invoke()
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val tomorrow = today.plusDays(1)
-        val currentSpeeds = travelSpeeds(this)
         summaryWorker.execute {
             val result = runCatching {
                 StepStore(applicationContext).use { store ->
-                    val steps = store.stepsByDay(today, tomorrow, zone).getValue(today)
-                    val travel = store.transportByDay(today, tomorrow, zone)[today] ?: TravelDuration()
-                    steps to travel
+                    store.stepsByDay(today, tomorrow, zone).getValue(today)
                 }
             }
             runOnUiThread {
                 if (!summaryActive || generation != summaryGeneration) return@runOnUiThread
-                result.onSuccess { (steps, travel) ->
-                    todaySteps.text = "${wholeNumber.format(steps)} 步"
-                    todayTravel.text = formatTravelDuration(travel.totalMs)
-                    averageSpeed.text = if (travel.totalMs > 0) "約 ${decimalNumber.format(currentSpeeds.averageKph(travel))} km/h" else "—"
-                    todayDistance.text = formatDistance(currentSpeeds.kilometers(travel), decimalNumber)
-                }
+                result.onSuccess { steps -> todaySteps.text = "${wholeNumber.format(steps)} 步" }
             }
         }
     }
 
     private fun renderSteps(state: StepService.Status) {
-        sessionSteps.text = "${wholeNumber.format(state.steps)} 步"
         status.text = when {
             !hasCounter && !hasDetector -> "此裝置沒有系統計步感測器。"
             !hasMotionPermission(this) -> "需要身體活動權限才能計步。"

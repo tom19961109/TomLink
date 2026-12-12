@@ -42,12 +42,9 @@ internal class TomPetSync(private val context: Context) {
         }
         val stepSource = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString("sourceId", null)?.substringAfter(':')
-        val transportSource = context.getSharedPreferences("transport", Context.MODE_PRIVATE)
-            .getString("source", null)
         val legacySources = listOfNotNull(
             stepSource?.let { "android-step-counter:$it" },
             stepSource?.let { "android-step-detector:$it" },
-            transportSource,
         )
         val today = LocalDate.now(TAIPEI)
         val changed = store.changedDays(after, newest)
@@ -58,9 +55,7 @@ internal class TomPetSync(private val context: Context) {
             val from = batch.first()
             val until = batch.last().plusDays(1)
             val stepsByDay = store.stepsByDay(from, until, TAIPEI, newest)
-            val travelByDay = store.transportByDay(from, until, TAIPEI, newest)
             for (day in batch) {
-                val travel = travelByDay[day] ?: TravelDuration()
                 val steps = stepsByDay.getValue(day)
                 records.put(JSONObject()
                     .put("schemaVersion", "1.0")
@@ -71,8 +66,8 @@ internal class TomPetSync(private val context: Context) {
                     .put("revision", newest)
                     .put("steps", steps)
                     .put("restoreToday", day == today)
-                    .put("bicycleMs", travel.bicycleMs)
-                    .put("vehicleMs", travel.vehicleMs)
+                    .put("bicycleMs", 0)
+                    .put("vehicleMs", 0)
                     .put("legacySources", JSONArray(legacySources)))
             }
             val uploaded = request("/api/tomlink/sync", "POST", secret, records.toString())

@@ -6,10 +6,10 @@ android {
         applicationId 'com.tomforge.tomlink'
         minSdk 26
         targetSdk 36
-        versionCode 11
-        versionName '0.1.0-alpha.11'
+        versionCode 16
+        versionName '1.0.1.0'
     }
 }
 
-dependencies { implementation 'androidx.core:core:1.17.0'; implementation 'com.google.android.gms:play-services-location:21.3.0' }
+dependencies { implementation 'androidx.core:core:1.17.0' }
 

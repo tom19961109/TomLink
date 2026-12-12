@@ -12,7 +12,6 @@ import android.os.Looper
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.View
 import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
@@ -29,14 +28,10 @@ class StepCalendarActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private val number = NumberFormat.getIntegerInstance()
-    private val distance = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }
-    private val transportSettings by lazy { getSharedPreferences("transport", MODE_PRIVATE) }
-    private val speeds get() = travelSpeeds(this)
     private val weekly get() = intent.getBooleanExtra(EXTRA_WEEK, false)
     private val goals by lazy { getSharedPreferences("activity_goals", MODE_PRIVATE) }
     private val goal get() = goals.getLong("dailySteps", 8000)
     private lateinit var goalLabel: TextView
-    private lateinit var speedLabel: TextView
     private var month = YearMonth.now()
     private var requestId = 0
     private var loading = false
@@ -89,16 +84,6 @@ class StepCalendarActivity : Activity() {
             showGoal()
         }
 
-        speedLabel = label("", 13)
-        page.addView(row().apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(speedLabel, weighted())
-            addView(Button(this@StepCalendarActivity).apply {
-                text = "設定估算時速"
-                setOnClickListener { editTravelSpeeds() }
-            })
-        })
-        showTravelSpeeds()
         monthLabel = label("", 18, true).apply { gravity = Gravity.CENTER }
         nextMonth = monthButton("›", "下個月") { changeMonth(1) }
         page.addView(row().apply {
@@ -113,7 +98,7 @@ class StepCalendarActivity : Activity() {
         page.addView(calendar)
         status = label("", 13).apply { setPadding(dp(4), dp(8), dp(4), 0) }
         page.addView(status)
-        page.addView(label(if (weekly) "點日期查看明細。公里數依交通移動時間與設定時速估算。" else "綠色已達標，紅色未達標。點日期查看活動明細。", 13).apply {
+        page.addView(label(if (weekly) "點日期查看步數。" else "綠色已達標，紅色未達標。點日期查看活動明細。", 13).apply {
             setPadding(dp(4), dp(10), dp(4), 0)
         })
         setContentView(scroll)
@@ -148,7 +133,6 @@ class StepCalendarActivity : Activity() {
     private data class Snapshot(
         val days: List<LocalDate>,
         val totals: Map<LocalDate, Long>,
-        val transport: Map<LocalDate, TravelDuration>,
     )
 
     private fun load() {
@@ -169,7 +153,7 @@ class StepCalendarActivity : Activity() {
                 val first = dates.first()
                 val until = dates.last().plusDays(1)
                 StepStore(applicationContext).use { store ->
-                    Snapshot(dates, store.stepsByDay(first, until, zone), store.transportByDay(first, until, zone))
+                    Snapshot(dates, store.stepsByDay(first, until, zone))
                 }
             }
             runOnUiThread {
@@ -188,7 +172,6 @@ class StepCalendarActivity : Activity() {
 
     private fun render(selected: YearMonth, today: LocalDate, snapshot: Snapshot) {
         calendar.removeAllViews()
-        val currentSpeeds = speeds
         calendar.addView(row().apply {
             for (title in listOf("一", "二", "三", "四", "五", "六", "日")) {
                 addView(label(title, 13, true).apply { gravity = Gravity.CENTER }, weighted(dp(30)))
@@ -198,8 +181,6 @@ class StepCalendarActivity : Activity() {
             calendar.addView(row().apply {
                 for (day in week) {
                     val count = snapshot.totals.getValue(day)
-                    val travel = snapshot.transport[day] ?: TravelDuration()
-                    val km = currentSpeeds.kilometers(travel)
                     val future = day > today
                     val inMonth = YearMonth.from(day) == selected
                     val fill = when {
@@ -213,19 +194,17 @@ class StepCalendarActivity : Activity() {
                     val state = if (weekly || !inMonth || future) "" else if (count >= goal) "，已達標" else "，未達標"
                     val steps = if (weekly && !future) number.format(count) else if (weekly) "—" else null
                     addView(cell(day.dayOfMonth.toString(), steps, fill, ink).apply {
-                        if (weekly) addView(compactValue(if (future) "—" else formatDistance(km, distance), ink))
                         contentDescription = "${day.monthValue} 月 ${day.dayOfMonth} 日$state" +
-                            if (weekly && !future) "，${number.format(count)} 步，${formatDistance(km, distance)}" else ""
+                            if (weekly && !future) "，${number.format(count)} 步" else ""
                         isSelected = day == today
-                        if (!future) setOnClickListener { showDayDetails(day, count, travel) }
+                        if (!future) setOnClickListener { showDayDetails(day, count) }
                     }, cellParams())
                 }
             })
         }
         if (weekly) {
             val steps = snapshot.totals.values.sum()
-            val km = snapshot.transport.values.sumOf { currentSpeeds.kilometers(it) }
-            calendar.addView(label("本週總和　${number.format(steps)} 步 · ${formatDistance(km, distance)}", 17, true).apply {
+            calendar.addView(label("本週總和　${number.format(steps)} 步", 17, true).apply {
                 setPadding(dp(10), dp(10), dp(10), dp(10))
                 background = tile(GREEN_TINT)
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
@@ -261,61 +240,13 @@ class StepCalendarActivity : Activity() {
         }
     }
 
-    private fun showTravelSpeeds() {
-        val current = speeds
-        speedLabel.text = "搭車 ${current.vehicleKph} km/h · 單車 ${current.bicycleKph} km/h"
-    }
-
-    private fun showDayDetails(day: LocalDate, steps: Long, travel: TravelDuration) {
-        val current = speeds
-        val details = listOf(
-            Triple("搭車", travel.vehicleMs, current.vehicleKph),
-            Triple("騎單車", travel.bicycleMs, current.bicycleKph),
-        ).filter { it.second > 0 }.joinToString("\n") { (mode, ms, kph) ->
-            "$mode　${formatTravelDuration(ms)} · $kph km/h · ${formatDistance(estimatedKm(ms, kph), distance)}"
-        }
-        val summary = "步數　${number.format(steps)} 步\n行車總距離　${formatDistance(current.kilometers(travel), distance)}"
-        AlertDialog.Builder(this).setTitle(day.toString())
-            .setMessage(if (details.isEmpty()) summary else "$summary\n\n$details")
+    private fun showDayDetails(day: LocalDate, steps: Long) {
+        val dialog = AlertDialog.Builder(this).setTitle(day.toString())
+            .setMessage("步數　${number.format(steps)} 步")
+            .setNeutralButton("同步到 TomLife", null)
             .setPositiveButton("關閉", null).show()
-    }
-
-    private fun editTravelSpeeds() {
-        val fields = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(4), dp(24), dp(4))
-        }
-        fun speedField(title: String, value: Int): EditText {
-            val caption = label(title, 14, false)
-            val input = EditText(this).apply {
-                id = View.generateViewId()
-                inputType = InputType.TYPE_CLASS_NUMBER
-                setText(value.toString())
-            }
-            caption.labelFor = input.id
-            fields.addView(caption)
-            fields.addView(input)
-            return input
-        }
-        val current = speeds
-        val vehicle = speedField("搭車（公里／小時）", current.vehicleKph)
-        val bicycle = speedField("騎單車（公里／小時）", current.bicycleKph)
-        val dialog = AlertDialog.Builder(this).setTitle("設定估算時速").setView(fields)
-            .setNegativeButton("取消", null).setPositiveButton("儲存", null).show()
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val vehicleKph = vehicle.text.toString().toIntOrNull()
-            val bicycleKph = bicycle.text.toString().toIntOrNull()
-            if (vehicleKph == null || vehicleKph !in 1..400) {
-                vehicle.error = "請輸入 1 到 400"
-            } else if (bicycleKph == null || bicycleKph !in 1..100) {
-                bicycle.error = "請輸入 1 到 100"
-            } else {
-                transportSettings.edit().putInt("vehicleKph", vehicleKph).putInt("bicycleKph", bicycleKph).apply()
-                showTravelSpeeds()
-                dialog.dismiss()
-                load()
-            }
-        }
+        val send = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+        send.setOnClickListener { TomLifeSync.send(this, worker, send, day) }
     }
 
     private fun cell(top: String, bottom: String?, fill: Int, ink: Int) =
@@ -342,7 +273,7 @@ class StepCalendarActivity : Activity() {
 
     private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
     private fun weighted(height: Int = -2, weight: Float = 1f) = LinearLayout.LayoutParams(0, height, weight)
-    private fun cellParams() = weighted(dp(if (weekly) 72 else 47)).apply { setMargins(dp(1), dp(1), dp(1), dp(1)) }
+    private fun cellParams() = weighted(dp(if (weekly) 58 else 47)).apply { setMargins(dp(1), dp(1), dp(1), dp(1)) }
 
     private fun monthButton(symbol: String, description: String, action: () -> Unit) = Button(this).apply {
         text = symbol
